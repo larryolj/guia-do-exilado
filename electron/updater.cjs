@@ -132,6 +132,14 @@ class Updater {
 
   async install() {
     if (this.busy) return;
+    // As releases atuais só têm EXE (NSIS/portátil); no Linux o download não teria o que executar.
+    if (process.platform === 'linux') {
+      this.set({
+        state: 'error',
+        error: 'Atualização automática não disponível no Linux. Baixe a versão nova em ' + (this.release?.html_url || `https://github.com/${REPO}/releases/latest`),
+      });
+      return;
+    }
     if (this.kind === 'dev') {
       this.set({ state: 'error', error: tr('Atualização automática só funciona no EXE.', 'Automatic update only works in the packaged app.') });
       return;

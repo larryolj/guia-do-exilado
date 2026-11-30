@@ -49,6 +49,8 @@ Para contribuir, veja [REGRAS.md](docs/REGRAS.md).
 
 Parte dos dados das buscas de tábuas, relíquias e bases de itens vem do [poe.re](https://github.com/veiset/poe.re) (poe2.re), de Vegard Veiset. A lista completa de fontes está no [NOTICE.md](NOTICE.md).
 
+No Linux (beta), veja [LINUX.md](docs/LINUX.md).
+
 ## Licença
 
 MIT. Veja [LICENSE](LICENSE). Path of Exile é marca da Grinding Gear Games; este projeto não é afiliado à GGG.

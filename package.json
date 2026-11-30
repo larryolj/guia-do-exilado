@@ -1,5 +1,6 @@
 {
   "name": "guia-do-exilado",
+  "desktopName": "guia-do-exilado.desktop",
   "version": "0.6.6",
   "scripts": {
     "ng": "ng",
@@ -17,6 +18,8 @@
     "dev": "npm run content && concurrently -k -n ng,electron \"ng serve --port 4300\" \"wait-on http-get://localhost:4300 && node scripts/dev-electron.mjs\"",
     "dist": "npm run build && electron-builder --win",
     "dist:dir": "npm run build && electron-builder --win --dir",
+    "dist:linux": "npm run build && electron-builder --linux",
+    "appimage": "npm run dist:linux",
     "dist:teste": "npm run build && electron-builder --win --config.directories.output=release-teste",
     "icon": "electron scripts/make-icon.cjs"
   },
@@ -94,6 +97,15 @@
           ]
         }
       ]
+    },
+    "linux": {
+      "target": [
+        "AppImage"
+      ],
+      "category": "Game",
+      "icon": "build/icon.png",
+      "syncDesktopName": true,
+      "artifactName": "${productName}-${version}-${arch}.${ext}"
     },
     "nsis": {
       "oneClick": false,

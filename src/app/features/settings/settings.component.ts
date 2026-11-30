@@ -204,7 +204,8 @@ export class SettingsComponent {
   protected shortPath(file: string | null | undefined): string {
     if (!file) return '';
     const parts = file.split(/[\\/]/);
-    return parts.length > 3 ? '…\\' + parts.slice(-3).join('\\') : file;
+    const sep = file.includes('\\') ? '\\' : '/';
+    return parts.length > 3 ? '…' + sep + parts.slice(-3).join(sep) : file;
   }
 
   protected setHudScale(v: number | string): void {

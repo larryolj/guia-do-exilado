@@ -16,6 +16,7 @@ const { app, BrowserWindow, ipcMain, clipboard, powerMonitor, shell, dialog, scr
 const { pathToFileURL } = require('url');
 const path = require('node:path');
 const fs = require('node:fs');
+const { execFile, spawn } = require('node:child_process');
 const { LogWatcher } = require('./log-watcher.cjs');
 const { setLang, tr } = require('./lang.cjs');
 const { splashHtml } = require('./splash.cjs');
@@ -28,6 +29,18 @@ const { ObsServer } = require('./obs-server.cjs');
 const { TradeClient } = require('./trade.cjs');
 
 const DEV_URL = process.env.ELECTRON_DEV_URL || '';
+const LINUX = process.platform === 'linux';
+
+/*
+ * No Linux, o Electron 45 usa Wayland por padrão. Overlays (HUD, popups) não podem ser posicionados no Wayland
+ * nativo: o compositor ignora setPosition/setBounds. Como o jogo via Proton é XWayland, força X11 quando há
+ * DISPLAY. GDE_OZONE_PLATFORM=wayland permite testar o modo nativo (sem promessa de posicionamento).
+ */
+if (LINUX) {
+  const ozone = process.env.GDE_OZONE_PLATFORM || (process.env.DISPLAY ? 'x11' : '');
+  if (ozone) app.commandLine.appendSwitch('ozone-platform', ozone);
+}
+
 /**
  * Overlays (HUD, item info, macros) scale with screen height, like Exile-UI:
  * 1080p = 100%, 1440p ≈ 133%, 4K ≈ 200%; the player can still adjust it in Settings → HUD.
@@ -134,6 +147,7 @@ let lastSeq = null;
 let forceShowUntil = 0;
 // Hotkeys are only registered while PoE2 is in the foreground (CapsLock goes back to normal outside the game).
 let hotkeysActive = false;
+let linuxKeysWarned = false;
 
 /* Diagnostic log (userData/debug.log), to investigate reported problems. */
 let debugFile = null;
@@ -955,7 +969,35 @@ function createItemWindow() {
   itemWin.setIgnoreMouseEvents(true, { forward: true });
   itemWin.loadURL(overlayUrl('item', 'item'));
   itemWin.webContents.on('did-finish-load', () => applyZoom(itemWin));
-  itemWin.on('closed', () => (itemWin = null));
+  itemWin.on('closed', () => {
+    itemWin = null;
+    itemHit = false;
+  });
+  startItemHitTest();
+}
+
+/*
+ * No Linux o "forward" do setIgnoreMouseEvents não existe: a janela ficaria sempre atravessável e os botões
+ * do popup (mais detalhes, links do item) nunca receberiam clique. Igual ao HUD, libera o mouse só enquanto o
+ * cursor está sobre o popup.
+ */
+let itemHit = false;
+let itemHitTimer = null;
+function startItemHitTest() {
+  if (!LINUX || itemHitTimer) return;
+  itemHitTimer = setInterval(() => {
+    if (!itemWin || itemWin.isDestroyed() || !itemState.visible) {
+      itemHit = false;
+      return;
+    }
+    const p = screen.getCursorScreenPoint();
+    const b = itemWin.getBounds();
+    const m = 6;
+    const inside = p.x >= b.x - m && p.x <= b.x + b.width + m && p.y >= b.y - m && p.y <= b.y + b.height + m;
+    if (inside === itemHit) return;
+    itemHit = inside;
+    itemWin.setIgnoreMouseEvents(!inside);
+  }, 40);
 }
 
 /** Opens Craft of Exile (PoE2) with the item imported. Long URLs go through a local redirect page. */
@@ -1323,10 +1365,78 @@ async function clipboardTick() {
   }
 }
 
-/** In Electron 45 reading the clipboard is asynchronous (Promise<string>). */
+/*
+ * No Electron 45 a área de transferência pode não chegar ao sistema no Linux: readText pode voltar vazio e
+ * writeText pode não alterar o que outros programas veem. Usa as ferramentas do desktop como reserva:
+ * wl-paste/wl-copy (Wayland) e xclip/xsel (X11). Sem elas, continua valendo o clipboard do Electron.
+ */
+const CLIP_FALLBACK_MS = 700;
+let clipFallbackCheckedAt = 0;
+let clipFallbackValue = '';
+
+function clipTools() {
+  const read = [];
+  const write = [];
+  if (process.env.WAYLAND_DISPLAY) {
+    read.push(['wl-paste', ['--no-newline']]);
+    write.push(['wl-copy', []]);
+  }
+  read.push(['xclip', ['-o', '-selection', 'clipboard']], ['xsel', ['--clipboard', '--output']]);
+  write.push(['xclip', ['-selection', 'clipboard']], ['xsel', ['--clipboard', '--input']]);
+  return { read, write };
+}
+
+function runClipTool(cmd, args) {
+  return new Promise((resolve) => {
+    try {
+      execFile(cmd, args, { timeout: 1200, maxBuffer: 4 * 1024 * 1024 }, (err, stdout) => resolve(err ? '' : String(stdout || '')));
+    } catch {
+      resolve('');
+    }
+  });
+}
+
+/** Lê a área de transferência pela ferramenta do desktop (com cache curto: o item info chama a cada 200 ms). */
+async function readClipboardFallback() {
+  const now = Date.now();
+  if (now - clipFallbackCheckedAt < CLIP_FALLBACK_MS) return clipFallbackValue;
+  clipFallbackCheckedAt = now;
+  let text = '';
+  for (const [cmd, args] of clipTools().read) {
+    text = await runClipTool(cmd, args);
+    if (text) break;
+  }
+  clipFallbackValue = text;
+  return text;
+}
+
+function writeClipboardFallback(text) {
+  const [cmd, args] = clipTools().write[0];
+  try {
+    const p = spawn(cmd, args, { stdio: ['pipe', 'ignore', 'ignore'] });
+    p.on('error', () => {});
+    p.stdin.end(text);
+  } catch {
+    /* ferramenta ausente */
+  }
+}
+
+/** No Electron 45 a leitura da área de transferência é assíncrona (Promise<string>). */
 async function readClipboardText() {
   const t = await clipboard.readText();
-  return typeof t === 'string' ? t : '';
+  if (typeof t === 'string' && t) return t;
+  if (!LINUX) return typeof t === 'string' ? t : '';
+  return readClipboardFallback();
+}
+
+/** Escreve no clipboard pelo Electron e, no Linux, também pela ferramenta do desktop. */
+async function writeClipboardText(text) {
+  try {
+    await clipboard.writeText(text);
+  } catch {
+    /* segue para a reserva */
+  }
+  if (LINUX) writeClipboardFallback(text);
 }
 
 async function clipboardTickInner() {
@@ -1517,14 +1627,14 @@ async function sendChatCommand(command) {
   // A second message right after another: the clipboard still holds the first one, so keeps what was saved before it.
   const previous = clipRestore ? clipRestore.text : await readClipboardText();
   cancelClipRestore();
-  await clipboard.writeText(text);
+  await writeClipboardText(text);
   sendChatPaste();
   // A whisper starts with the other player's name, which does not go to the log.
   dlog('chat macro', { command: text.startsWith('@') ? 'whisper' : text.split(' ')[0] });
   // Restores what was in the clipboard.
   const timer = setTimeout(() => {
     clipRestore = null;
-    void clipboard.writeText(previous);
+    void writeClipboardText(previous);
   }, 500);
   clipRestore = { text: previous, timer };
 }
@@ -1653,7 +1763,7 @@ async function pickRegex(id, variantIndex) {
   cancelClipRestore();
   try {
     // The paste only goes after the search really is in the clipboard (writing is asynchronous).
-    await clipboard.writeText(text);
+    await writeClipboardText(text);
   } catch (err) {
     dlog('regex rapida erro', String(err && err.message ? err.message : err));
     return;
@@ -1691,11 +1801,19 @@ function registerHotkeys() {
   const bindFn = (accel, fn) => {
     if (accel) tryRegister(accel, fn);
   };
-  bindFn(hk.hideout, () => void sendChatCommand('/hideout'));
-  if (config?.window?.escMenu !== false) bindFn('Escape', onEscHotkey);
-  bindFn(hk.macroMenu, () => (macroState.visible ? closeMacroMenu() : openMacroMenu()));
+  // No Linux ainda não há envio de teclas (keybd_event). Esses atalhos ficariam "mortos" e, pior, roubariam
+  // teclas do jogo (ESC, CapsLock, F5). O guia/HUD e o menu de regex (que só copia texto) continuam valendo.
+  if (LINUX && !linuxKeysWarned) {
+    linuxKeysWarned = true;
+    dlog('linux: atalhos que enviam teclas desativados', { escMenu: true, omnikey: true, macros: true, preco: true });
+  }
+  if (!LINUX) {
+    bindFn(hk.hideout, () => void sendChatCommand('/hideout'));
+    if (config?.window?.escMenu !== false) bindFn('Escape', onEscHotkey);
+    bindFn(hk.macroMenu, () => (macroState.visible ? closeMacroMenu() : openMacroMenu()));
+  }
   bindFn(hk.regexMenu, () => (regexState.visible ? closeRegexMenu() : openRegexMenu()));
-  if (config?.price?.enabled !== false) {
+  if (!LINUX && config?.price?.enabled !== false) {
     if (hk.priceLocked && hk.priceLocked === hk.priceCheck) dlog('atalhos de preço iguais: só o primeiro vale', { key: hk.priceLocked });
     bindFn(hk.priceLocked, () => startPriceCheck(true));
     bindFn(hk.priceCheck, () => startPriceCheck(false));
@@ -1706,17 +1824,19 @@ function registerHotkeys() {
   bind(hk.prev, { type: 'prev' });
   bind(hk.next, { type: 'next' });
   bind(hk.pause, { type: 'pause' });
-  const omnikey = hk.omnikey ?? 'Capslock';
-  if (omnikey && config?.itemInfo?.omnikey !== false) {
-    const ok = tryRegister(omnikey, () => {
-      // Only acts with PoE2 in the foreground: one player key = one Ctrl+Alt+C.
-      const fg = foregroundInfo();
-      dlog('omnikey', { poeFocused: fg.poeFocused, cls: fg.className });
-      if (!fg.poeFocused) return;
-      forceShowUntil = Date.now() + 1500;
-      sendAdvancedCopy();
-    });
-    dlog('omnikey registrada', { key: omnikey, ok });
+  if (!LINUX) {
+    const omnikey = hk.omnikey ?? 'Capslock';
+    if (omnikey && config?.itemInfo?.omnikey !== false) {
+      const ok = tryRegister(omnikey, () => {
+        // Only acts with PoE2 in the foreground: one player key = one Ctrl+Alt+C.
+        const fg = foregroundInfo();
+        dlog('omnikey', { poeFocused: fg.poeFocused, cls: fg.className });
+        if (!fg.poeFocused) return;
+        forceShowUntil = Date.now() + 1500;
+        sendAdvancedCopy();
+      });
+      dlog('omnikey registrada', { key: omnikey, ok });
+    }
   }
   if (hk.toggleHud) {
     tryRegister(hk.toggleHud, () => {
@@ -1944,7 +2064,7 @@ function registerIpc() {
   });
 
   ipcMain.handle('clipboard:write', async (_e, text) => {
-    await clipboard.writeText(String(text ?? ''));
+    await writeClipboardText(String(text ?? ''));
     return true;
   });
 
@@ -2149,7 +2269,10 @@ function registerIpc() {
     dragTimer = setInterval(() => {
       if (!hudWin) return endHudDrag();
       // Left button released (the pointerup event may get lost): end the drag.
-      if (Date.now() - t0 > 250 && !isKeyDown(0x01)) return endHudDrag();
+      // No Linux não há isKeyDown do botão; o renderer manda hud:drag-end. A rede de segurança evita arrasto preso.
+      const elapsed = Date.now() - t0;
+      if (LINUX && elapsed > 15000) return endHudDrag();
+      if (!LINUX && elapsed > 250 && !isKeyDown(0x01)) return endHudDrag();
       const p = screen.getCursorScreenPoint();
       const x = p.x - off.x;
       const y = p.y - off.y;
