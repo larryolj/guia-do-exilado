@@ -33,11 +33,15 @@ const LINUX = process.platform === 'linux';
 
 /*
  * No Linux, o Electron 45 usa Wayland por padrão. Overlays (HUD, popups) não podem ser posicionados no Wayland
- * nativo: o compositor ignora setPosition/setBounds. Como o jogo via Proton é XWayland, força X11 quando há
- * DISPLAY. GDE_OZONE_PLATFORM=wayland permite testar o modo nativo (sem promessa de posicionamento).
+ * nativo: o compositor ignora setPosition/setBounds. Como o jogo via Proton é XWayland, força X11.
+ * Esta variável pode ser sobrescrita com GDE_OZONE_PLATFORM=wayland para testar o modo nativo.
  */
 if (LINUX) {
+  // Tela força X11 para overlays funcionarem. Sobreescreva com GDE_OZONE_PLATFORM=wayland para testar nativo.
   const ozone = process.env.GDE_OZONE_PLATFORM || (process.env.DISPLAY ? 'x11' : '');
+  // Define a variável de ambiente cedo (lida pelo processo GPU antes do whenReady).
+  if (ozone) process.env.ELECTRON_OZONE_PLATFORM = ozone;
+  // Também passa como switch de comando (compatibilidade).
   if (ozone) app.commandLine.appendSwitch('ozone-platform', ozone);
 }
 

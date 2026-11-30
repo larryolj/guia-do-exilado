@@ -13,7 +13,7 @@
     "craft:data": "node scripts/import-poe2db-craft.mjs",
     "icons": "node scripts/import-icons.mjs",
     "icons:extra": "node scripts/import-poe2db-icons.mjs",
-    "electron": "electron .",
+    "electron": "electron . --ozone-platform=x11",
     "app": "npm run build && electron .",
     "dev": "npm run content && concurrently -k -n ng,electron \"ng serve --port 4300\" \"wait-on http-get://localhost:4300 && node scripts/dev-electron.mjs\"",
     "dist": "npm run build && electron-builder --win",
