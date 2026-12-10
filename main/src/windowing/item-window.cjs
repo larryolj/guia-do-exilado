@@ -11,6 +11,7 @@ const { looksLikeItem } = require('../app/item-text.cjs');
 const overlays = require('./overlays.cjs');
 
 const itemState = { visible: false, anchor: { x: 0, y: 0 }, shownAt: 0, height: 300 };
+const IS_LINUX = process.platform === 'linux';
 
 function createItemWindow() {
   shared.itemWin = new BrowserWindow({
@@ -33,7 +34,36 @@ function createItemWindow() {
   shared.itemWin.setIgnoreMouseEvents(true);
   shared.itemWin.loadURL(overlays.overlayUrl('item', 'item'));
   shared.itemWin.webContents.on('did-finish-load', () => applyZoom(shared.itemWin));
-  shared.itemWin.on('closed', () => (shared.itemWin = null));
+  shared.itemWin.on('closed', () => {
+    shared.itemWin = null;
+    itemHit = false;
+  });
+  startItemHitTest();
+}
+
+/*
+ * On Linux the "forward" of setIgnoreMouseEvents does not exist: the window would stay click-through and the
+ * popup buttons (more details, links) would never receive the click. Like the HUD, the mouse is released only
+ * while the cursor is over the popup.
+ */
+let itemHit = false;
+let itemHitTimer = null;
+
+function startItemHitTest() {
+  if (!IS_LINUX || itemHitTimer) return;
+  itemHitTimer = setInterval(() => {
+    if (!shared.itemWin || shared.itemWin.isDestroyed() || !itemState.visible) {
+      itemHit = false;
+      return;
+    }
+    const p = screen.getCursorScreenPoint();
+    const b = shared.itemWin.getBounds();
+    const m = 6;
+    const inside = p.x >= b.x - m && p.x <= b.x + b.width + m && p.y >= b.y - m && p.y <= b.y + b.height + m;
+    if (inside === itemHit) return;
+    itemHit = inside;
+    shared.itemWin.setIgnoreMouseEvents(!inside);
+  }, 40);
 }
 
 // Long URLs go through a local redirect page.

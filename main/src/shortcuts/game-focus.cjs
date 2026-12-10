@@ -11,6 +11,8 @@ const regexMenu = require('../windowing/regex-menu.cjs');
 const layoutWindow = require('../windowing/layout-window.cjs');
 const overlayExclusive = require('../windowing/overlay-exclusive.cjs');
 
+const IS_LINUX = process.platform === 'linux';
+
 const awayHidden = new Set();
 
 // A pinned overlay must not float over other programs while the game is away; it comes back without taking focus.
@@ -70,7 +72,8 @@ function syncHotkeys(fg = stableForeground()) {
     shared.hotkeysActive = want;
     hotkeys.registerHotkeys();
   }
-  overlayLifecycle.trackGameForOverlays(fg.available && fg.poeFocused);
+  // Linux without xprop/EWMH: overlays stay warm, as if the game were always in front.
+  overlayLifecycle.trackGameForOverlays(fg.available ? !!fg.poeFocused : IS_LINUX);
 }
 
 let lastEnvSent = '';

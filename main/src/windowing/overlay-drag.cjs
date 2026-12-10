@@ -7,8 +7,11 @@ const { DRAG_MS } = require('../app/constants.cjs');
 const overlays = require('./overlays.cjs');
 
 const VK_LBUTTON = 0x01;
+const IS_LINUX = process.platform === 'linux';
 // The press that started the drag may not show up at once.
 const RELEASE_GRACE_MS = 250;
+// Linux cannot read the button state: the renderer's drag-end closes it, with this safety net.
+const LINUX_RELEASE_GRACE_MS = 15000;
 const MOVE_THRESHOLD = 4;
 
 function createWindowDrag({ getWin, onMoved }) {
@@ -36,7 +39,7 @@ function createWindowDrag({ getWin, onMoved }) {
     let last = null;
     timer = setInterval(() => {
       if (win.isDestroyed()) return finish(false);
-      if (Date.now() - t0 > RELEASE_GRACE_MS && !isKeyDown(VK_LBUTTON)) return finish(true);
+      if (Date.now() - t0 > (IS_LINUX ? LINUX_RELEASE_GRACE_MS : RELEASE_GRACE_MS) && !isKeyDown(VK_LBUTTON)) return finish(true);
       const p = screen.getCursorScreenPoint();
       if (!moved && Math.hypot(p.x - cur.x, p.y - cur.y) < MOVE_THRESHOLD) return;
       moved = true;
