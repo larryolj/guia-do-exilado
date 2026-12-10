@@ -84,6 +84,9 @@ No KDE a bandeja funciona direto. No GNOME pode ser necessário instalar a exten
 
 - A bandeja e os atalhos globais dependem do ambiente: em Wayland nativo os atalhos globais do Electron não
   são registrados (use X11/XWayland).
+- O tamanho/posição da janela do jogo não é lido no Linux (o X11 não dá a geometria por `xprop`): layouts e
+  popups usam a tela inteira. Em jogo em janela, num monitor que não é o do cursor, o overlay pode abrir no
+  monitor errado.
 - O popup de item libera o mouse apenas enquanto o cursor está sobre ele (o `forward` do
   `setIgnoreMouseEvents` não existe no Linux), então os botões (Wiki, PoE2DB, Modificadores, Craft of Exile)
   respondem com o cursor em cima do cartão.
