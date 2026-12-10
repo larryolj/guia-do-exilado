@@ -4,7 +4,11 @@ const { app, ipcMain, clipboard, shell } = require('electron');
 const fs = require('node:fs');
 const shared = require('./shared.cjs');
 const { tr } = require('./lang.cjs');
+<<<<<<< HEAD
 const { itemLogFile } = require('./item-log.cjs');
+=======
+const clipTools = require('./clipboard-tools.cjs');
+>>>>>>> 9817d04 (feat(linux): área de transferência pelo wl-clipboard/xclip)
 const { applyZoom, hudSize, appZoom } = require('../windowing/zoom.cjs');
 const logSession = require('../host-files/log-session.cjs');
 const obsMirror = require('../server/obs-mirror.cjs');
@@ -64,6 +68,8 @@ function registerAppIpc() {
 
     // --- slot: follow ---
     if (next.follow && typeof next.follow === 'object') next.follow = { ...next.follow, activeId: prev?.follow?.activeId ?? '', pos: prev?.follow?.pos ?? null, pinned: prev?.follow?.pinned === true };
+const { itemLogFile } = require('./item-log.cjs');
+const clipTools = require('./clipboard-tools.cjs');
 
     // --- slot: live ---
     if (next.live && typeof next.live === 'object') next.live = { ...next.live, pos: prev?.live?.pos ?? null, pinned: prev?.live?.pinned === true };
@@ -126,7 +132,7 @@ function registerAppIpc() {
     return shared.stateStore.write(data);
   });
   ipcMain.handle('clipboard:write', async (_e, text) => {
-    await clipboard.writeText(String(text ?? ''));
+    await clipTools.writeText(clipboard, String(text ?? ''));
     return true;
   });
   ipcMain.handle('export:save', (_e, { fileName, content }) => {

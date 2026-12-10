@@ -5,6 +5,7 @@ const { BrowserWindow, screen, globalShortcut, clipboard, ipcMain } = require('e
 const { foregroundInfo, sendCtrlTap, isKeyDown } = require('../app/win32.cjs');
 const shared = require('../app/shared.cjs');
 const { dlog } = require('../app/debug-log.cjs');
+const clipTools = require('../app/clipboard-tools.cjs');
 const { PRELOAD } = require('../app/constants.cjs');
 const { applyZoom, kindZoom } = require('./zoom.cjs');
 const { placeOnGame, gameBounds } = require('./game-place.cjs');
@@ -19,6 +20,7 @@ const regexMenu = require('./regex-menu.cjs');
 
 // Content size in page pixels; the window is this times the zoom.
 const gemsState = { visible: false, booting: false, width: 360, height: 220, mode: 'gem', cursor: null, token: 0, pending: 0, shownAt: 0 };
+const IS_LINUX = process.platform === 'linux';
 const MIN_SIZE = 60;
 const MAX_SIZE = 1600;
 const CURSOR_GAP = 24;
@@ -309,12 +311,14 @@ async function pasteSearch(text) {
   // A chat message sent just before must not put the old clipboard back over the search.
   chat.cancelClipRestore();
   try {
-    await clipboard.writeText(text);
+    await clipTools.writeText(clipboard, text);
   } catch (err) {
     dlog('gemas: erro ao copiar', { msg: String(err?.message || err) });
     return;
   }
   dlog('gemas: busca colada', { tamanho: text.length });
+  // Linux: nothing is typed into the game yet (no key sending); the search is already on the clipboard.
+  if (IS_LINUX) return;
   // Checked again right before each key, so keys never go to another window.
   if (!foregroundInfo().poeFocused) return;
   setTimeout(() => {
