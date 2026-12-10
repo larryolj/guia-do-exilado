@@ -1,8 +1,13 @@
 'use strict';
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 
 const LOG_NAMES = ['LatestClient.txt', 'Client.txt', 'KakaoClient.txt'];
+const IS_WIN = process.platform === 'win32';
+const IS_LINUX = process.platform === 'linux';
+// Steam app id of Path of Exile 2 (Proton prefix: compatdata/<id>/pfx).
+const POE2_STEAM_APPID = '2694490';
 
 // All disk access here is async: a sync check on a sleeping or disconnected drive blocks the main
 // process, and Electron's mouse hook then lags the whole system's mouse while it waits.
@@ -25,6 +30,7 @@ const exists = (p) => withTimeout(fs.promises.access(p).then(() => true), false)
 const statOf = (p) => withTimeout(fs.promises.stat(p), null);
 
 async function drives() {
+  if (!IS_WIN) return [];
   const letters = [];
   for (let c = 67; c <= 90; c++) letters.push(String.fromCharCode(c) + ':\\');
   // One at a time: a hung network drive holds a libuv thread until the OS gives up, and there are only 4.
@@ -33,36 +39,70 @@ async function drives() {
   return found;
 }
 
-async function steamLibraries(driveList) {
-  const candidates = [
-    'C:\\Program Files (x86)\\Steam',
-    'C:\\Program Files\\Steam',
-    ...driveList.map((d) => path.join(d, 'Steam')),
-    ...driveList.map((d) => path.join(d, 'SteamLibrary')),
+/** Steam folders: Windows drives, or the usual Linux paths (native, Flatpak and Snap). */
+function steamRootCandidates(driveList) {
+  if (IS_WIN) {
+    return ['C:\\Program Files (x86)\\Steam', 'C:\\Program Files\\Steam', ...driveList.map((d) => path.join(d, 'Steam')), ...driveList.map((d) => path.join(d, 'SteamLibrary'))];
+  }
+  if (!IS_LINUX) return [];
+  const home = os.homedir();
+  return [
+    path.join(home, '.steam', 'steam'),
+    path.join(home, '.local', 'share', 'Steam'),
+    // Steam Flatpak and Snap.
+    path.join(home, '.var', 'app', 'com.valvesoftware.Steam', '.local', 'share', 'Steam'),
+    path.join(home, 'snap', 'steam', 'common', '.local', 'share', 'Steam'),
+    // Libraries outside the default folder.
+    path.join(home, 'Steam'),
+    path.join(home, 'SteamLibrary'),
   ];
+}
+
+async function steamLibraries(driveList) {
+  const candidates = steamRootCandidates(driveList);
   const found = await Promise.all(
     candidates.map(async (root) => {
       const roots = [];
       if (await exists(path.join(root, 'steamapps'))) roots.push(root);
       const text = await withTimeout(fs.promises.readFile(path.join(root, 'steamapps', 'libraryfolders.vdf'), 'utf8'), null);
-      if (text) for (const m of text.matchAll(/"path"\s+"([^"]+)"/g)) roots.push(m[1].replace(/\\\\/g, '\\'));
-      return roots;
+      // Windows VDF escapes the backslashes; Linux paths are already POSIX.
+      if (text) for (const m of text.matchAll(/"path"\s+"([^"]+)"/g)) roots.push(IS_WIN ? m[1].replace(/\\\\/g, '\\') : m[1]);
+      // A removed library or a disconnected drive does not enter the scan.
+      const valid = [];
+      for (const r of roots) if (await exists(path.join(r, 'steamapps'))) valid.push(r);
+      return valid;
     }),
   );
   return [...new Set(found.flat())];
 }
 
-function folderList(libs, driveList) {
-  const folders = libs.map((lib) => path.join(lib, 'steamapps', 'common', 'Path of Exile 2'));
-  for (const d of driveList) {
-    folders.push(path.join(d, 'Program Files (x86)', 'Grinding Gear Games', 'Path of Exile 2'));
-    folders.push(path.join(d, 'Program Files', 'Grinding Gear Games', 'Path of Exile 2'));
-    folders.push(path.join(d, 'Grinding Gear Games', 'Path of Exile 2'));
-    folders.push(path.join(d, 'Games', 'Path of Exile 2'));
-    folders.push(path.join(d, 'Jogos', 'Path of Exile 2'));
-    folders.push(path.join(d, 'Jogos', 'Grinding Gear Games', 'Path of Exile 2'));
-    folders.push(path.join(d, 'Program Files', 'Epic Games', 'PathOfExile2'));
-    folders.push(path.join(d, 'Epic Games', 'PathOfExile2'));
+async function folderList(libs, driveList) {
+  const folders = [];
+  for (const lib of libs) {
+    // The game install is where the Linux client writes logs/Client.txt.
+    folders.push(path.join(lib, 'steamapps', 'common', 'Path of Exile 2'));
+    folders.push(path.join(lib, 'steamapps', 'common', 'PathOfExile2'));
+    // Linux (Proton): some clients write the log under Documents inside the prefix.
+    if (!IS_LINUX) continue;
+    const users = path.join(lib, 'steamapps', 'compatdata', POE2_STEAM_APPID, 'pfx', 'drive_c', 'users');
+    const names = await withTimeout(fs.promises.readdir(users).catch(() => []), []);
+    for (const user of names) folders.push(path.join(users, user, 'Documents', 'My Games', 'Path of Exile 2'));
+  }
+  if (IS_WIN) {
+    for (const d of driveList) {
+      folders.push(path.join(d, 'Program Files (x86)', 'Grinding Gear Games', 'Path of Exile 2'));
+      folders.push(path.join(d, 'Program Files', 'Grinding Gear Games', 'Path of Exile 2'));
+      folders.push(path.join(d, 'Grinding Gear Games', 'Path of Exile 2'));
+      folders.push(path.join(d, 'Games', 'Path of Exile 2'));
+      folders.push(path.join(d, 'Jogos', 'Path of Exile 2'));
+      folders.push(path.join(d, 'Jogos', 'Grinding Gear Games', 'Path of Exile 2'));
+      folders.push(path.join(d, 'Program Files', 'Epic Games', 'PathOfExile2'));
+      folders.push(path.join(d, 'Epic Games', 'PathOfExile2'));
+    }
+  } else if (IS_LINUX) {
+    // Installs outside Steam (Lutris/Heroic) and a Wine prefix mapped into Documents.
+    folders.push(path.join(os.homedir(), 'Documents', 'My Games', 'Path of Exile 2'));
+    folders.push(path.join(os.homedir(), 'Games', 'Path of Exile 2'));
   }
   return [...new Set(folders)];
 }
@@ -77,7 +117,7 @@ function gameFolders() {
   foldersScan ??= (async () => {
     sawTimeout = false;
     const driveList = await drives();
-    const list = folderList(await steamLibraries(driveList), driveList);
+    const list = await folderList(await steamLibraries(driveList), driveList);
     const ttl = sawTimeout ? RETRY_AFTER_TIMEOUT_MS : FOLDERS_TTL_MS;
     foldersCache = { at: Date.now() - (FOLDERS_TTL_MS - ttl), list };
     return foldersCache.list;
@@ -117,9 +157,21 @@ async function findClientLogs(folders) {
   const files = list.flatMap((folder) => LOG_NAMES.map((name) => path.join(folder, 'logs', name)));
   const stats = await Promise.all(files.map(statOf));
   const found = [];
-  stats.forEach((st, i) => {
-    if (st?.isFile()) found.push({ file: files[i], mtime: st.mtimeMs, size: st.size });
-  });
+  const seen = new Set();
+  for (let i = 0; i < stats.length; i++) {
+    const st = stats[i];
+    if (!st?.isFile()) continue;
+    // ~/.steam/steam and ~/.local/share/Steam point to the same place: do not list the log twice.
+    let key = files[i];
+    try {
+      key = await fs.promises.realpath(files[i]);
+    } catch {
+      /* keep the original path */
+    }
+    if (seen.has(key)) continue;
+    seen.add(key);
+    found.push({ file: files[i], mtime: st.mtimeMs, size: st.size });
+  }
   return rankClientLogs(found);
 }
 

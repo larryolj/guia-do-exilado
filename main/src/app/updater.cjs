@@ -51,6 +51,11 @@ class Updater {
 
   async check() {
     if (this.busy) return this.status;
+    // Linux builds are downloaded from the releases page: the updater only knows the Windows files.
+    if (process.platform !== 'win32') {
+      this.set({ state: 'none', checkedAt: Date.now() });
+      return this.status;
+    }
     this.set({ state: 'checking', error: undefined });
     try {
       const res = await fetch(`https://api.github.com/repos/${REPO}/releases/latest`, { headers: HEADERS, signal: AbortSignal.timeout(CHECK_TIMEOUT_MS) });
@@ -143,6 +148,10 @@ class Updater {
 
   async install() {
     if (this.busy) return;
+    if (process.platform !== 'win32') {
+      this.set({ state: 'error', error: tr('Atualização automática só existe para o Windows. Baixe a versão Linux na página de Releases.', 'Automatic update only exists for Windows. Download the Linux build from the Releases page.') });
+      return;
+    }
     if (this.kind === 'dev') {
       this.set({ state: 'error', error: tr('Atualização automática só funciona no EXE.', 'Automatic update only works in the packaged app.') });
       return;
