@@ -4,6 +4,7 @@ const { app, ipcMain, clipboard, shell } = require('electron');
 const fs = require('node:fs');
 const shared = require('./shared.cjs');
 const { tr } = require('./lang.cjs');
+const clipTools = require('./clipboard-tools.cjs');
 const { applyZoom, hudSize, appZoom } = require('../windowing/zoom.cjs');
 const logSession = require('../host-files/log-session.cjs');
 const obsMirror = require('../server/obs-mirror.cjs');
@@ -125,7 +126,7 @@ function registerAppIpc() {
     return shared.stateStore.write(data);
   });
   ipcMain.handle('clipboard:write', async (_e, text) => {
-    await clipboard.writeText(String(text ?? ''));
+    await clipTools.writeText(clipboard, String(text ?? ''));
     return true;
   });
   ipcMain.handle('csv:save', (_e, { fileName, content }) => {

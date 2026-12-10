@@ -4,6 +4,7 @@ const { clipboard, ipcMain } = require('electron');
 const shared = require('../app/shared.cjs');
 const { dlog } = require('../app/debug-log.cjs');
 const { foregroundInfo, focusGameWindow, sendCtrlTap } = require('../app/win32.cjs');
+const clipTools = require('../app/clipboard-tools.cjs');
 const { EMOTIONS } = require('../app/item-route.cjs');
 const chat = require('../shortcuts/chat.cjs');
 const clipboardWatch = require('../shortcuts/clipboard-watch.cjs');
@@ -94,7 +95,7 @@ async function pasteSearch(text) {
   shared.suppressClipUntil = Date.now() + 2000;
   chat.cancelClipRestore();
   try {
-    await clipboard.writeText(text);
+    await clipTools.writeText(clipboard, text);
   } catch (err) {
     dlog('unções: erro ao copiar', String(err?.message || err));
     return { ok: false, reason: 'copy-failed' };

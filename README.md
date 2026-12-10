@@ -65,6 +65,9 @@ Requisitos: Node.js 22+.
     npm run dev     # app com recarga
     npm run dist    # gera instalador e portátil em release/
 
+No Linux (beta) os overlays precisam de X11/XWayland: o AppImage sai com `npm run dist:linux` e as
+limitações estão em [LINUX.md](docs/LINUX.md).
+
 ## Licença
 
 MIT ([LICENSE](LICENSE)). Licenças de terceiros: [NOTICE.md](NOTICE.md).

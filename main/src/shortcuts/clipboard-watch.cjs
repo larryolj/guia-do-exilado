@@ -5,6 +5,7 @@ const shared = require('../app/shared.cjs');
 const { dlog } = require('../app/debug-log.cjs');
 const { looksLikeItem } = require('../app/item-text.cjs');
 const { routeItem } = require('../app/item-route.cjs');
+const clipTools = require('../app/clipboard-tools.cjs');
 const compareWindow = require('../windowing/compare-window.cjs');
 const itemWindow = require('../windowing/item-window.cjs');
 const overlays = require('../windowing/overlays.cjs');
@@ -97,7 +98,7 @@ async function clipboardTick() {
 }
 
 async function readClipboardText() {
-  const t = await clipboard.readText();
+  const t = await clipTools.readText(clipboard);
   return typeof t === 'string' ? t : '';
 }
 

@@ -7,17 +7,20 @@ const { PRELOAD } = require('../app/constants.cjs');
 const { dlog } = require('../app/debug-log.cjs');
 const { regexWidth, applyZoom } = require('./zoom.cjs');
 const chat = require('../shortcuts/chat.cjs');
+const clipTools = require('../app/clipboard-tools.cjs');
 const itemWindow = require('./item-window.cjs');
 const macroMenu = require('./macro-menu.cjs');
 const { watchClickOutside } = require('./click-outside.cjs');
 const overlays = require('./overlays.cjs');
+
+const IS_LINUX = process.platform === 'linux';
 
 const regexState = { visible: false, shownAt: 0, height: 400 };
 
 const REGEX_KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'Up', 'Down', 'Return'];
 // Arrows only move the selection, so they keep the keyboard repeat.
 const REPEAT_KEYS = new Set(['Up', 'Down']);
-const pressGuard = createPressGuard({ isKeyDown, vkOf, repeatDelayMs: keyRepeatDelayMs });
+const pressGuard = createPressGuard({ isKeyDown, vkOf, repeatDelayMs: keyRepeatDelayMs, alwaysQuietMs: IS_LINUX ? 300 : 0, keysReadable: !IS_LINUX });
 // Only with the app's ESC turned off; otherwise the global ESC closes the menu.
 let escBound = false;
 let stopOutsideWatch = null;
@@ -174,7 +177,7 @@ async function pasteChoice(item, variantIndex) {
   chat.cancelClipRestore();
   try {
     // Writing is asynchronous: paste only once the search is in the clipboard.
-    await clipboard.writeText(text);
+    await clipTools.writeText(clipboard, text);
   } catch (err) {
     dlog('regex rapida erro', String(err && err.message ? err.message : err));
     return;
@@ -186,6 +189,8 @@ async function pasteChoice(item, variantIndex) {
   }
   if (q.closeAfter !== false) closeRegexMenu();
   dlog('regex rapida', { id: item.id });
+  // Linux: nothing is typed into the game (there is no key sending yet); the search is already on the clipboard.
+  if (IS_LINUX) return;
   // Waits let the chosen key be released and the game focus the field; one player choice = Ctrl+F and Ctrl+V.
   if (!foregroundInfo().poeFocused) return;
   await sleep(PASTE_WAIT_BEFORE_FIND);
