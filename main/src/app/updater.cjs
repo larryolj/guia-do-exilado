@@ -65,6 +65,11 @@ class Updater {
 
   async check() {
     if (this.busy) return this.status;
+    // Linux builds are downloaded from the releases page: the updater only knows the Windows files.
+    if (process.platform !== 'win32') {
+      this.set({ state: 'none', checkedAt: Date.now() });
+      return this.status;
+    }
     this.set({ state: 'checking', error: undefined });
     try {
       const res = await fetch(`https://api.github.com/repos/${REPO}/releases/latest`, { headers: HEADERS, signal: AbortSignal.timeout(CHECK_TIMEOUT_MS) });

@@ -37,6 +37,20 @@ const splashWindow = require('./windowing/splash-window.cjs');
 const trayMenu = require('./windowing/tray.cjs');
 const widgets = require('./windowing/widgets.cjs');
 
+const IS_LINUX = process.platform === 'linux';
+
+/*
+ * No Linux, o Electron 45 usa Wayland por padrão. Overlays (HUD, popups) não podem ser posicionados no
+ * Wayland nativo: o compositor ignora setPosition/setBounds. Como o jogo via Proton é XWayland, força X11.
+ * A variável precisa ir na linha de comando (o processo GPU inicia antes deste código): os scripts do
+ * package.json e o scripts/dev-electron.mjs também passam --ozone-platform=x11.
+ * GDE_OZONE_PLATFORM=wayland permite testar o modo nativo (sem promessa de posicionamento).
+ */
+if (IS_LINUX) {
+  const ozone = process.env.GDE_OZONE_PLATFORM || (process.env.DISPLAY ? 'x11' : '');
+  if (ozone) app.commandLine.appendSwitch('ozone-platform', ozone);
+}
+
 // Keep the blank lines between slots.
 // --- slot: anoints ---
 const anointsIpc = require('./anoints/anoints-ipc.cjs');

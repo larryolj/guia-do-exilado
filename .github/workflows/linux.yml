@@ -1,0 +1,29 @@
+# Builds the Linux AppImage straight from the repository code.
+# Runs only manually (Run workflow); the AppImage is kept as a run artifact, nothing is published.
+# Windows EXEs keep being built by release.yml.
+
+name: Build (Linux)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  appimage:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npx electron-builder --linux --publish never
+      - uses: actions/upload-artifact@v4
+        with:
+          name: guia-do-exilado-linux
+          path: release/*.AppImage
+          if-no-files-found: error
