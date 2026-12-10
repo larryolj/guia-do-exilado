@@ -31,7 +31,8 @@ function createPressGuard(deps) {
         return;
       }
       // A key whose state cannot be read (punctuation, other layouts) stays locked while Windows keeps repeating it.
-      const quietMs = opts.fakesRelease || !vk ? deps.repeatDelayMs() + REPEAT_MARGIN_MS : 0;
+      // On Linux the key state is never readable: alwaysQuietMs waits out the repeat window instead.
+      const quietMs = deps.alwaysQuietMs || (opts.fakesRelease || !vk ? deps.repeatDelayMs() + REPEAT_MARGIN_MS : 0);
       const entry = { lastEvent: now(), timer: null };
       entry.timer = every(() => {
         if ((vk && deps.isKeyDown(vk)) || now() - entry.lastEvent < quietMs) return;
@@ -60,7 +61,8 @@ function createPressGuard(deps) {
         onUp();
       };
       entry.timer = every(() => {
-        const down = vk ? deps.isKeyDown(vk) : now() - started < UNKNOWN_KEY_SHOW_MS;
+        // Without key-state reading (Linux) the press shows for UNKNOWN_KEY_SHOW_MS instead of "until released".
+        const down = vk && deps.keysReadable !== false ? deps.isKeyDown(vk) : now() - started < UNKNOWN_KEY_SHOW_MS;
         if (!down) release();
       }, KEY_POLL_MS);
       held.set(accel, entry);

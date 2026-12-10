@@ -3,6 +3,8 @@
 // Keys are sent only from ONE player action and only with PoE2 focused.
 
 let api = null;
+const { execFile } = require('node:child_process');
+const IS_LINUX = process.platform === 'linux';
 
 function load() {
   if (api !== null) return api;
@@ -280,8 +282,10 @@ function gameClientRect() {
 
 function foregroundInfo() {
   const a = load();
-  // Fails closed: without focus detection nothing counts as the game (no keys sent, no clipboard read outside PoE2).
-  if (!a) return { available: false, poeFocused: false, title: '', className: '' };
+  // Fails closed on Windows: without focus detection nothing counts as the game (no keys sent, no clipboard read outside PoE2).
+  // On Linux the active window comes from X11 (see linuxForeground below); without xprop/EWMH it falls back to the
+  // 0.6 beta behavior: the game counts as focused, and the keys that would be sent to the game are never registered.
+  if (!a) return IS_LINUX ? linuxForeground() : { available: false, poeFocused: false, title: '', className: '' };
   try {
     const hwnd = a.GetForegroundWindow();
     if (!hwnd) return { available: true, poeFocused: false, title: '', className: '' };
@@ -630,6 +634,76 @@ function gameWindowBelow(handle) {
     /* not found */
   }
   return null;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Linux/X11: the game (Proton) runs on XWayland, so the window in front comes from X11 (EWMH) through xprop, which
+// ships with Xorg/XWayland on the usual distros. No xprop, no DISPLAY or no _NET_ACTIVE_WINDOW (e.g. a compositor
+// without EWMH): detection stays off and the guide behaves like the 0.6 beta (game always in front); the keys that
+// would go to the game are never registered on Linux (shortcuts/hotkeys.cjs), so nothing is stolen.
+// GDE_X11_FOCUS=0 turns detection off, for a game on native Wayland (which X11 cannot see).
+const X11_FOCUS_MS = 500;
+const X11_TIMEOUT_MS = 1000;
+const X11_OFF = process.env.GDE_X11_FOCUS === '0' || process.env.GDE_X11_FOCUS === 'off';
+// Steam/Proton uses "steam_app_2694490"; outside Steam the window class is the exe name. Titles go through
+// matchGame (same rules as Windows: the player's own title, browsers and chats with the game name are ignored).
+const X11_GAME_CLASS = /(steam_app_2694490|pathofexile2|path.of.exile.2|poe2)/i;
+
+const x11 = { at: 0, busy: false, info: { available: false, poeFocused: true, via: '', title: '', className: '' } };
+
+function xprop(args) {
+  return new Promise((resolve) => {
+    try {
+      execFile('xprop', args, { timeout: X11_TIMEOUT_MS, maxBuffer: 256 * 1024, encoding: 'utf8' }, (err, stdout) => resolve(err ? '' : String(stdout || '')));
+    } catch {
+      resolve('');
+    }
+  });
+}
+
+// 'WM_CLASS = "window", "Class"' -> 'window Class' (the exe name and the readable name are both matched).
+function parseWmClass(text) {
+  const m = /^WM_CLASS\s*=\s*(.*)$/m.exec(text);
+  return m ? m[1].replace(/["',]/g, ' ').replace(/\s+/g, ' ').trim() : '';
+}
+
+function parseWmTitle(text) {
+  const m = /^(?:_NET_WM_NAME|WM_NAME)\s*=\s*"(.*)"\s*$/m.exec(text);
+  return m ? m[1] : '';
+}
+
+async function refreshX11Focus() {
+  if (!IS_LINUX || X11_OFF || x11.busy || Date.now() - x11.at < X11_FOCUS_MS) return;
+  x11.busy = true;
+  x11.at = Date.now();
+  try {
+    const root = await xprop(['-root', '-notype', '_NET_ACTIVE_WINDOW']);
+    const m = /_NET_ACTIVE_WINDOW:\s*window id #\s*(0x[0-9a-fA-F]+)/.exec(root);
+    if (!m) {
+      // xprop missing or the compositor does not implement EWMH: back to "the game is always in front".
+      x11.info = { available: false, poeFocused: true, via: '', title: '', className: '' };
+      return;
+    }
+    if (/^0x0+$/.test(m[1])) {
+      // Nothing in X11 has focus (a native Wayland window is in front): the game is not the window in front.
+      x11.info = { available: true, poeFocused: false, via: '', title: '', className: '' };
+      return;
+    }
+    const win = await xprop(['-id', m[1], '-notype', 'WM_CLASS', '_NET_WM_NAME', 'WM_NAME']);
+    const className = parseWmClass(win);
+    const title = parseWmTitle(win);
+    // The X11 game class is treated as POEWindowClass, so both platforms agree on titles and on the custom title.
+    const via = matchGame(X11_GAME_CLASS.test(className) ? 'POEWindowClass' : '', title);
+    x11.info = { available: true, poeFocused: !!via, via, title, className };
+  } finally {
+    x11.busy = false;
+  }
+}
+
+/** Last known X11 foreground (refreshed in the background): never blocks the caller. */
+function linuxForeground() {
+  if (!X11_OFF) refreshX11Focus().catch(() => {});
+  return x11.info;
 }
 
 module.exports = { runningGameFolder, copyItemAfterRelease, cancelCopyAfterRelease, sameWindow, gameWindowBelow, gameClientRect, windowZOrder, watchForeground, setExtraTitle, foregroundHandle, restoreForeground, focusGameWindow, copyItemForPrice, copyDeadline, COPY_WAIT_MS, modifiersOf, foregroundInfo, foregroundGameElevated, gameWindowExists, sendAdvancedCopy, clipboardSequence, sendChatPaste, isKeyDown, keyRepeatDelayMs, vkOf, sendKeyTap, sendCtrlTap };

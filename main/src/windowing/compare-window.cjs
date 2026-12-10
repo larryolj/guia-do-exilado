@@ -14,6 +14,7 @@ const { isPtItem } = require('../app/item-text.cjs');
 // The first Portuguese item downloads the trade lists used for the translation.
 const TRANSLATE_WAIT_MS = 20000;
 const MAX_ITEM_TEXT = 20000;
+const IS_LINUX = process.platform === 'linux';
 
 const compareState = {
   visible: false,
@@ -197,7 +198,8 @@ function startCompareDrag() {
   const t0 = Date.now();
   compareDragTimer = setInterval(() => {
     if (!shared.compareWin || shared.compareWin.isDestroyed() || !compareState.visible) return endCompareDrag();
-    if (Date.now() - t0 > 250 && !isKeyDown(0x01)) return endCompareDrag();
+    // Linux cannot read the button state: the renderer's compare:drag-end closes it, with a 15 s safety net.
+    if (Date.now() - t0 > (IS_LINUX ? 15000 : 250) && !isKeyDown(0x01)) return endCompareDrag();
     const p = screen.getCursorScreenPoint();
     const x = p.x - off.x;
     const y = p.y - off.y;

@@ -8,6 +8,8 @@ const { hudSize, applyZoom } = require('./zoom.cjs');
 const layoutWindow = require('./layout-window.cjs');
 const overlays = require('./overlays.cjs');
 
+const IS_LINUX = process.platform === 'linux';
+
 function defaultHudPosition() {
   const { bounds } = screen.getPrimaryDisplay();
   return {
@@ -170,8 +172,9 @@ function registerHudIpc() {
     const t0 = Date.now();
     shared.dragTimer = setInterval(() => {
       if (!shared.hudWin) return endHudDrag();
-      // The pointerup event may get lost.
-      if (Date.now() - t0 > 250 && !isKeyDown(0x01)) return endHudDrag();
+      // The pointerup event may get lost. Linux cannot read the button state: the renderer's hud:drag-end
+      // closes it, with a 15 s safety net instead of the Windows 250 ms check.
+      if (Date.now() - t0 > (IS_LINUX ? 15000 : 250) && !isKeyDown(0x01)) return endHudDrag();
       const p = screen.getCursorScreenPoint();
       const x = p.x - off.x;
       const y = p.y - off.y;
