@@ -65,8 +65,6 @@ function registerAppIpc() {
 
     // --- slot: follow ---
     if (next.follow && typeof next.follow === 'object') next.follow = { ...next.follow, activeId: prev?.follow?.activeId ?? '', pos: prev?.follow?.pos ?? null, pinned: prev?.follow?.pinned === true };
-const { itemLogFile } = require('./item-log.cjs');
-const clipTools = require('./clipboard-tools.cjs');
 
     // --- slot: live ---
     if (next.live && typeof next.live === 'object') next.live = { ...next.live, pos: prev?.live?.pos ?? null, pinned: prev?.live?.pinned === true };
