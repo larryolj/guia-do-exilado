@@ -217,7 +217,7 @@ const hotkeys = requireMain('shortcuts/hotkeys.cjs', {
   electron: { globalShortcut },
   real: ['app/shared.cjs', 'shortcuts/one-press.cjs'],
   stubs: {
-    'app/win32.cjs': { foregroundInfo: () => fg, sendAdvancedCopy: () => copies++, isKeyDown: () => false, keyRepeatDelayMs: () => 250, vkOf: (k) => (k ? 0x41 : 0) },
+    'app/win32.cjs': { foregroundInfo: () => fg, sendAdvancedCopy: () => copies++, isKeyDown: () => false, keyRepeatDelayMs: () => 250, vkOf: (k) => (k ? 0x41 : 0), canSendKeys: () => true, keysUnavailableWhy: () => '' },
     'shortcuts/chat.cjs': { sendChatCommand: async () => undefined },
     'windowing/stash-window.cjs': { showStash: async () => undefined },
   },

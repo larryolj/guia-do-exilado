@@ -7,6 +7,10 @@ import { collector, requireMain } from './fixtures/test-harness.mjs';
 
 const { ok, same, throwsNot, done } = collector('atualização');
 
+// The update check only runs on Windows builds (Linux gets its updates from the releases page), and
+// this suite is exactly that Windows logic: pretend to be Windows so the platform guard lets it through.
+Object.defineProperty(process, 'platform', { value: 'win32', configurable: true });
+
 const electron = { app: { getVersion: () => '0.8.3', isPackaged: false, getPath: () => os.tmpdir(), quit: () => undefined } };
 const { Updater } = requireMain('app/updater.cjs', { electron, real: ['app/lang.cjs'] });
 

@@ -164,8 +164,8 @@ function registerHotkeys() {
   bind(hk.prev, { type: 'prev' });
   bind(hk.next, { type: 'next' });
   bind(hk.pause, { type: 'pause' });
-  const keysOk = canSendKeys();
   // Omnikey only if keys can actually be sent to the game (Win32 or X11/XWayland on Linux).
+  const omnikey = hk.omnikey ?? 'Capslock';
   if (keysOk && omnikey && shared.config?.itemInfo?.omnikey !== false) {
     const ok = bindFn(omnikey, () => {
       // One player key = one Ctrl+Alt+C, only with PoE2 in front.
