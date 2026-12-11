@@ -11,6 +11,8 @@ O Guia do Exilado foi feito para Windows. No Linux ele funciona com o Path of Ex
   modo nativo, sem promessa de posicionamento.
 - `xprop` (vem com o Xorg/XWayland na maioria das distros) para saber qual janela está na frente. Sem ele o
   app assume que o jogo está sempre em foco (`GDE_X11_FOCUS=0` desliga a detecção de propósito).
+- `libX11.so.6` e `libXtst.so.6` para enviar teclas ao jogo (XTest). Costumam já estar instalados; sem eles os
+  atalhos que digitam ficam desativados (`GDE_X11_KEYS=0` desliga o envio de propósito).
 - `wl-clipboard` (`wl-paste`/`wl-copy`) ou `xclip`/`xsel` para a área de transferência. Sem nenhum deles vale
   a área de transferência do próprio Electron.
 
@@ -20,12 +22,11 @@ O Guia do Exilado foi feito para Windows. No Linux ele funciona com o Path of Ex
 - Item info com o item copiado no jogo (`Ctrl+Alt+C`) e o processamento do que é copiado no jogo.
 - Detecção da janela do jogo (X11) para mostrar o HUD, esconder os overlays e registrar os atalhos só com o
   jogo na frente.
+- **Envio de teclas ao jogo** via XTest: omnikey (CapsLock), chat macros e `/hideout`, checagem de preço
+  automática, comparação com o PoB e o ESC segurado para abrir o Guia.
 
 ## O que ainda não funciona
 
-- **Envio de teclas para o jogo.** Por isso ficam desativados os atalhos que mandam teclas: omnikey
-  (CapsLock), chat macros e `/hideout`, checagem de preço automática, comparação com o PoB e o ESC segurado
-  para abrir o Guia. É isso que impede o app de roubar o ESC/CapsLock/F5 do jogo.
 - **Atualização automática:** as releases são EXEs do Windows. Baixe o AppImage na página de Releases.
 - **gamescope/Steam Deck:** o overlay externo não aparece dentro do gamescope.
 
@@ -49,15 +50,17 @@ npm run dist:linux   # ou: npm run appimage
 O AppImage é gerado em `release/`:
 
 ```text
-release/Guia do Exilado-0.8.3-x86_64.AppImage
+release/Guia do Exilado-0.8.4-x86_64.AppImage
 ```
 
 ```bash
-chmod +x "release/Guia do Exilado-0.8.3-x86_64.AppImage"
-"./release/Guia do Exilado-0.8.3-x86_64.AppImage"
+chmod +x "release/Guia do Exilado-0.8.4-x86_64.AppImage"
+"./release/Guia do Exilado-0.8.4-x86_64.AppImage"
 ```
 
-Em máquina sem FUSE, rode com `--appimage-extract-and-run`.
+Em máquina sem FUSE, rode com `--appimage-extract-and-run`. O `.desktop` já passa
+`--ozone-platform=x11`; ao chamar o binário direto na mão, passe esse flag também — sem ele o processo de
+GPU do Electron 45 pode morrer (SIGSEGV) e o app fecha sozinho.
 
 ## Log do jogo
 
