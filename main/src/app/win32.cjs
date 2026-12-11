@@ -4,6 +4,7 @@
 
 let api = null;
 const { execFile } = require('node:child_process');
+const x11keys = require('./x11-keys.cjs');
 const IS_LINUX = process.platform === 'linux';
 
 function load() {
@@ -82,6 +83,41 @@ function kb(a, vk, flags) {
     scan = 0;
   }
   a.keybd_event(vk, scan, flags, 0);
+}
+
+const KEYUP = 0x0002;
+
+/** One key event: Win32 keybd_event or, on Linux, XTest through libX11/libXtst. False when the platform cannot send. */
+function keyEvent(vk, down) {
+  const a = load();
+  if (a) {
+    kb(a, vk, down ? 0 : KEYUP);
+    return true;
+  }
+  if (IS_LINUX) return x11keys.press(vk, down);
+  return false;
+}
+
+/**
+ * The app can type into the game: Win32 or X11 backend. On Linux focus detection must also work (xprop/EWMH):
+ * without it the game would only be "probably" in front, and the keys that send something stay unregistered.
+ */
+function canSendKeys() {
+  if (!IS_LINUX) return !!load();
+  if (X11_OFF) return false;
+  return x11keys.available();
+}
+
+// What why the X11 keys backend is unavailable (for Linux logging).
+function keysUnavailableWhy() {
+  if (!IS_LINUX) return 'não é Linux';
+  if (X11_OFF) return 'desligado (GDE_X11_KEYS=0)';
+  if (!x11keys.available()) return 'dependência X11 ausente (libX11/libXtst)';
+  return '';
+}
+
+function available() {
+  return !!load();
 }
 
 function readWide(fn, hwnd) {
@@ -217,6 +253,12 @@ function matchByExe(a, hwnd, className, title) {
 
 // Finds the window by class only (the process is not opened); null = could not check.
 function gameWindowExists() {
+  if (IS_LINUX) {
+    if (x11.gameWin) return true;
+    if (X11_OFF) return null;
+    if (!x11.scanned && !x11.scanBusy) scanX11GameWindow();
+    return x11.scanned ? false : null;
+  }
   const a = load();
   if (!a || !a.FindWindowW) return null;
   try {
@@ -247,6 +289,7 @@ function runningGameFolder() {
 
 // Windows only allows this right after a player click in the Guide.
 function focusGameWindow() {
+  if (IS_LINUX) return linuxFocusGame();
   const a = load();
   if (!a || !a.FindWindowW) return false;
   try {
@@ -301,8 +344,7 @@ function foregroundInfo() {
 // OMNIKEY: ONE Ctrl+Alt+C per key press, only with PoE2 in front.
 let copyBusy = false;
 function sendAdvancedCopy() {
-  const a = load();
-  if (!a) return false;
+  if (!canSendKeys()) return false;
   // A held key repeats the hotkey: ignored while the previous copy is still finishing (overlapping sequences leave Alt stuck).
   if (copyBusy) return false;
   copyBusy = true;
@@ -313,17 +355,16 @@ function sendAdvancedCopy() {
   const VK_CONTROL = 0x11;
   const VK_MENU = 0x12;
   const VK_C = 0x43;
-  const KEYUP = 0x0002;
-  kb(a, VK_CONTROL, 0);
-  setTimeout(() => kb(a, VK_MENU, 0), 8);
-  setTimeout(() => kb(a, VK_C, 0), 16);
-  setTimeout(() => kb(a, VK_C, KEYUP), 28);
-  setTimeout(() => kb(a, VK_MENU, KEYUP), 48);
-  setTimeout(() => kb(a, VK_CONTROL, KEYUP), 58);
+  keyEvent(VK_CONTROL, true);
+  setTimeout(() => keyEvent(VK_MENU, true), 8);
+  setTimeout(() => keyEvent(VK_C, true), 16);
+  setTimeout(() => keyEvent(VK_C, false), 28);
+  setTimeout(() => keyEvent(VK_MENU, false), 48);
+  setTimeout(() => keyEvent(VK_CONTROL, false), 58);
   // Safety: if the player is not holding Ctrl/Alt, release again (does nothing if they were already up).
   setTimeout(() => {
-    if (!isKeyDown(VK_MENU)) kb(a, VK_MENU, KEYUP);
-    if (!isKeyDown(VK_CONTROL)) kb(a, VK_CONTROL, KEYUP);
+    if (!isKeyDown(VK_MENU)) keyEvent(VK_MENU, false);
+    if (!isKeyDown(VK_CONTROL)) keyEvent(VK_CONTROL, false);
   }, 110);
   return true;
 }
@@ -362,22 +403,20 @@ const COPY_MODS_HOLD_MS = 50;
 // would reach the game as "C"). A held Shift is lifted and never pressed back: it could stay stuck down after the player
 // lets go (hotkeys with Shift use copyItemAfterRelease).
 function copyItemForPrice(accelerator) {
-  const a = load();
-  if (!a) return false;
-  const KEYUP = 0x0002;
+  if (!canSendKeys()) return false;
   const tokens = String(accelerator || '').split('+').map((x) => x.trim()).filter(Boolean);
   for (const t of tokens) {
     if (MOD_VK[t.toLowerCase()]) continue;
     const vk = vkOf(t);
-    if (vk) kb(a, vk, KEYUP);
+    if (vk) keyEvent(vk, false);
   }
-  if (isKeyDown(VK_SHIFT)) kb(a, VK_SHIFT, KEYUP);
+  if (isKeyDown(VK_SHIFT)) keyEvent(VK_SHIFT, false);
   const need = [VK_CTRL, 0x12].filter((vk) => !isKeyDown(vk));
-  for (const vk of need) kb(a, vk, 0);
-  kb(a, 0x43, 0);
-  kb(a, 0x43, KEYUP);
+  for (const vk of need) keyEvent(vk, true);
+  keyEvent(0x43, true);
+  keyEvent(0x43, false);
   if (need.length) setTimeout(() => {
-    for (const vk of [...need].reverse()) kb(a, vk, KEYUP);
+    for (const vk of [...need].reverse()) keyEvent(vk, false);
   }, COPY_MODS_HOLD_MS);
   return true;
 }
@@ -399,7 +438,7 @@ function cancelCopyAfterRelease(id) {
 
 // canSend is asked at release time: the game may have lost focus meanwhile.
 function copyItemAfterRelease(accelerator, onSent, canSend = () => true) {
-  if (!load()) return 0;
+  if (!canSendKeys()) return 0;
   const tokens = String(accelerator || '').split('+').map((x) => x.trim()).filter(Boolean);
   const letter = vkOf(tokens.filter((t) => !MOD_VK[t.toLowerCase()]).pop() || '');
   const mods = modifiersOf(accelerator).map((m) => MOD_VK[m]);
@@ -414,8 +453,7 @@ function copyItemAfterRelease(accelerator, onSent, canSend = () => true) {
       releasedAt = now;
     }
     if (!canSend()) return cancelCopyAfterRelease();
-    const a = load();
-    for (const vk of [...mods].reverse()) if (isKeyDown(vk)) kb(a, vk, 0x0002);
+    for (const vk of [...mods].reverse()) if (isKeyDown(vk)) keyEvent(vk, false);
     if (sendAdvancedCopy()) {
       cancelCopyAfterRelease();
       if (onSent) onSent();
@@ -425,6 +463,7 @@ function copyItemAfterRelease(accelerator, onSent, canSend = () => true) {
 }
 
 function foregroundHandle() {
+  if (IS_LINUX) return x11.active || null;
   const a = load();
   if (!a) return null;
   try {
@@ -434,8 +473,9 @@ function foregroundHandle() {
   }
 }
 
-// Handles come back as pointer objects: compared by address.
+// Handles come back as pointer objects on Windows: compared by address. On Linux they are X11 window ids.
 function sameWindow(h1, h2) {
+  if (IS_LINUX) return !!h1 && !!h2 && Number(h1) === Number(h2);
   const a = load();
   if (!a || !h1 || !h2) return false;
   try {
@@ -446,6 +486,11 @@ function sameWindow(h1, h2) {
 }
 
 function restoreForeground(hwnd) {
+  if (IS_LINUX) {
+    if (!hwnd || !x11keys.activate(hwnd)) return false;
+    x11.at = 0; // the next poll must see the new window in front
+    return true;
+  }
   const a = load();
   if (!a || !hwnd) return false;
   try {
@@ -457,22 +502,20 @@ function restoreForeground(hwnd) {
 
 // CHAT MACRO: Enter, Ctrl+V, Enter. One player key = one message, only with PoE2 in front.
 function sendChatPaste(heldAccelerator = '') {
-  const a = load();
-  if (!a) return false;
+  if (!canSendKeys()) return false;
   const VK_RETURN = 0x0d;
   const VK_CONTROL = 0x11;
   const VK_V = 0x56;
-  const KEYUP = 0x0002;
   // The hotkey's own modifiers may still be held: release them first, or the game gets Alt+Enter / Ctrl+Alt+V.
-  for (const m of modifiersOf(heldAccelerator)) kb(a, MOD_VK[m], KEYUP);
-  kb(a, VK_RETURN, 0);
-  kb(a, VK_RETURN, KEYUP);
-  kb(a, VK_CONTROL, 0);
-  kb(a, VK_V, 0);
-  kb(a, VK_V, KEYUP);
-  kb(a, VK_CONTROL, KEYUP);
-  kb(a, VK_RETURN, 0);
-  kb(a, VK_RETURN, KEYUP);
+  for (const m of modifiersOf(heldAccelerator)) keyEvent(MOD_VK[m], false);
+  keyEvent(VK_RETURN, true);
+  keyEvent(VK_RETURN, false);
+  keyEvent(VK_CONTROL, true);
+  keyEvent(VK_V, true);
+  keyEvent(VK_V, false);
+  keyEvent(VK_CONTROL, false);
+  keyEvent(VK_RETURN, true);
+  keyEvent(VK_RETURN, false);
   return true;
 }
 
@@ -504,6 +547,8 @@ const SPI_GETKEYBOARDDELAY = 0x0016;
 const REPEAT_DELAY_STEP_MS = 250;
 
 function keyRepeatDelayMs() {
+  // X11 auto-repeat delay (the X server default; there is no per-process setting to read).
+  if (IS_LINUX && !load()) return 660;
   const a = load();
   const out = new Uint32Array(1);
   try {
@@ -517,33 +562,32 @@ function keyRepeatDelayMs() {
 // Only reads the key state; the game still receives the key.
 function isKeyDown(vk) {
   const a = load();
-  if (!a) return false;
-  try {
-    return (a.GetAsyncKeyState(vk) & 0x8000) !== 0;
-  } catch {
-    return false;
+  if (a) {
+    try {
+      return (a.GetAsyncKeyState(vk) & 0x8000) !== 0;
+    } catch {
+      return false;
+    }
   }
+  if (IS_LINUX) return x11keys.isDown(vk);
+  return false;
 }
 
 // Forwards ONE key the player pressed (ESC tap); creates no new game action.
 function sendKeyTap(vk) {
-  const a = load();
-  if (!a) return false;
-  kb(a, vk, 0);
-  kb(a, vk, 0x0002);
+  if (!canSendKeys()) return false;
+  keyEvent(vk, true);
+  keyEvent(vk, false);
   return true;
 }
 
 // Only after the player picks a search in the quick menu: one choice = one key pair.
 function sendCtrlTap(vk) {
-  const a = load();
-  if (!a) return false;
-  const VK_CONTROL = 0x11;
-  const KEYUP = 0x0002;
-  kb(a, VK_CONTROL, 0);
-  kb(a, vk, 0);
-  kb(a, vk, KEYUP);
-  kb(a, VK_CONTROL, KEYUP);
+  if (!canSendKeys()) return false;
+  keyEvent(VK_CTRL, true);
+  keyEvent(vk, true);
+  keyEvent(vk, false);
+  keyEvent(VK_CTRL, false);
   return true;
 }
 
@@ -611,6 +655,10 @@ function shownOnScreen(a, h) {
 
 // The game, only when it is the first window on screen under ours (never pulled over another program); null otherwise.
 function gameWindowBelow(handle) {
+  if (IS_LINUX) {
+    // X11 cannot be walked like the Win32 z-order: the game is the last window seen in front, if it was recent.
+    return x11.gameWin && Date.now() - x11.gameSeenAt < X11_GAME_ID_MS ? x11.gameWin : null;
+  }
   const a = load();
   if (!a || !a.IsIconic || !a.GetWindowRect || !handle) return null;
   try {
@@ -646,11 +694,24 @@ function gameWindowBelow(handle) {
 const X11_FOCUS_MS = 500;
 const X11_TIMEOUT_MS = 1000;
 const X11_OFF = process.env.GDE_X11_FOCUS === '0' || process.env.GDE_X11_FOCUS === 'off';
+// A window id is only reused after the game closes: a remembered one is trusted for a couple of minutes.
+const X11_GAME_ID_MS = 120000;
 // Steam/Proton uses "steam_app_2694490"; outside Steam the window class is the exe name. Titles go through
 // matchGame (same rules as Windows: the player's own title, browsers and chats with the game name are ignored).
 const X11_GAME_CLASS = /(steam_app_2694490|pathofexile2|path.of.exile.2|poe2)/i;
 
-const x11 = { at: 0, busy: false, info: { available: false, poeFocused: true, via: '', title: '', className: '' } };
+const x11 = {
+  at: 0,
+  busy: false,
+  info: { available: false, poeFocused: true, via: '', title: '', className: '' },
+  /** Window in front (0 = nothing in X11 has focus, e.g. a native Wayland window). */
+  active: 0,
+  /** Last window recognized as the game, and when it was seen in front. */
+  gameWin: 0,
+  gameSeenAt: 0,
+  scanBusy: null,
+  scanned: false,
+};
 
 function xprop(args) {
   return new Promise((resolve) => {
@@ -682,19 +743,27 @@ async function refreshX11Focus() {
     const m = /_NET_ACTIVE_WINDOW:\s*window id #\s*(0x[0-9a-fA-F]+)/.exec(root);
     if (!m) {
       // xprop missing or the compositor does not implement EWMH: back to "the game is always in front".
+      x11.active = 0;
       x11.info = { available: false, poeFocused: true, via: '', title: '', className: '' };
       return;
     }
     if (/^0x0+$/.test(m[1])) {
       // Nothing in X11 has focus (a native Wayland window is in front): the game is not the window in front.
+      x11.active = 0;
       x11.info = { available: true, poeFocused: false, via: '', title: '', className: '' };
       return;
     }
+    const id = parseInt(m[1], 16) || 0;
     const win = await xprop(['-id', m[1], '-notype', 'WM_CLASS', '_NET_WM_NAME', 'WM_NAME']);
     const className = parseWmClass(win);
     const title = parseWmTitle(win);
     // The X11 game class is treated as POEWindowClass, so both platforms agree on titles and on the custom title.
     const via = matchGame(X11_GAME_CLASS.test(className) ? 'POEWindowClass' : '', title);
+    x11.active = id;
+    if (via && id) {
+      x11.gameWin = id;
+      x11.gameSeenAt = Date.now();
+    }
     x11.info = { available: true, poeFocused: !!via, via, title, className };
   } finally {
     x11.busy = false;
@@ -707,4 +776,48 @@ function linuxForeground() {
   return x11.info;
 }
 
-module.exports = { runningGameFolder, copyItemAfterRelease, cancelCopyAfterRelease, sameWindow, gameWindowBelow, gameClientRect, windowZOrder, watchForeground, setExtraTitle, foregroundHandle, restoreForeground, focusGameWindow, copyItemForPrice, copyDeadline, COPY_WAIT_MS, modifiersOf, foregroundInfo, foregroundGameElevated, gameWindowExists, sendAdvancedCopy, clipboardSequence, sendChatPaste, isKeyDown, keyRepeatDelayMs, vkOf, sendKeyTap, sendCtrlTap };
+// Lists the managed windows (bottom to top) and keeps the topmost one that matches the game.
+// Only used when no game window was seen yet (or the remembered one is too old).
+function scanX11GameWindow() {
+  if (X11_OFF) return Promise.resolve(0);
+  if (x11.scanBusy) return x11.scanBusy;
+  x11.scanBusy = (async () => {
+    const list = await xprop(['-root', '-notype', '_NET_CLIENT_LIST']);
+    const ids = [...list.matchAll(/0x[0-9a-fA-F]+/g)].map((m) => m[0]);
+    let found = 0;
+    for (const id of ids) {
+      const win = await xprop(['-id', id, '-notype', 'WM_CLASS', '_NET_WM_NAME', 'WM_NAME']);
+      const className = parseWmClass(win);
+      const title = parseWmTitle(win);
+      if (matchGame(X11_GAME_CLASS.test(className) ? 'POEWindowClass' : '', title)) found = parseInt(id, 16) || 0;
+    }
+    x11.scanned = true;
+    if (found) {
+      x11.gameWin = found;
+      x11.gameSeenAt = Date.now();
+    }
+    return found;
+  })()
+    .catch(() => 0)
+    .finally(() => {
+      x11.scanBusy = null;
+    });
+  return x11.scanBusy;
+}
+
+// Brings the game back: the window remembered from when the player was in it, or (unknown/stale) a scan of the
+// X11 client list finish later, and the caller's foreground poll sees it.
+function linuxFocusGame() {
+  if (X11_OFF) return false;
+  const id = x11.gameWin;
+  if (id && Date.now() - x11.gameSeenAt < X11_GAME_ID_MS && x11keys.activate(id)) {
+    x11.at = 0;
+    return true;
+  }
+  scanX11GameWindow().then((found) => {
+    if (found && x11keys.activate(found)) x11.at = 0;
+  });
+  return false;
+}
+
+module.exports = { runningGameFolder, copyItemAfterRelease, cancelCopyAfterRelease, sameWindow, gameWindowBelow, gameClientRect, windowZOrder, watchForeground, setExtraTitle, foregroundHandle, restoreForeground, focusGameWindow, copyItemForPrice, copyDeadline, COPY_WAIT_MS, modifiersOf, foregroundInfo, foregroundGameElevated, gameWindowExists, sendAdvancedCopy, clipboardSequence, sendChatPaste, isKeyDown, keyRepeatDelayMs, vkOf, sendKeyTap, sendCtrlTap, canSendKeys, keysUnavailableWhy };

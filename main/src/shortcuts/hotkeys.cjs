@@ -1,6 +1,6 @@
 'use strict';
 const { globalShortcut } = require('electron');
-const { foregroundInfo, sendAdvancedCopy, isKeyDown, keyRepeatDelayMs, vkOf } = require('../app/win32.cjs');
+const { foregroundInfo, sendAdvancedCopy, isKeyDown, keyRepeatDelayMs, vkOf, canSendKeys, keysUnavailableWhy } = require('../app/win32.cjs');
 const { createPressGuard } = require('./one-press.cjs');
 const shared = require('../app/shared.cjs');
 const { dlog } = require('../app/debug-log.cjs');
@@ -36,8 +36,19 @@ const OPEN_GUIDE_KEY = 'Shift+Space';
 const IS_LINUX = process.platform === 'linux';
 
 // Windows repeats a held hotkey: each one runs once per press (ESC has its own hold logic).
-// Linux cannot read the key state, so every press waits 300 ms before the key counts as released again.
-const pressGuard = createPressGuard({ isKeyDown, vkOf, repeatDelayMs: keyRepeatDelayMs, alwaysQuietMs: IS_LINUX ? 300 : 0, keysReadable: !IS_LINUX });
+// The key state is readable whenever the app can send keys (Win32 or X11/XWayland); without it every press waits
+// 300 ms to count as released again.
+const pressGuard = createPressGuard({
+  isKeyDown,
+  vkOf,
+  repeatDelayMs: keyRepeatDelayMs,
+  get alwaysQuietMs() {
+    return canSendKeys() ? 0 : 300;
+  },
+  get keysReadable() {
+    return canSendKeys();
+  },
+});
 
 let linuxKeysWarned = false;
 
@@ -91,13 +102,15 @@ function registerHotkeys() {
   const hk = shared.config?.hotkeys || {};
   const bindFn = (accel, fn, opts) => (accel ? tryRegister(accel, pressGuard.oncePerPress(accel, fn, opts)) : false);
   const bindHeld = (accel, onDown, onUp) => (accel ? tryRegister(accel, pressGuard.whileHeld(accel, onDown, onUp)) : false);
-  // No Linux ainda não há envio de teclas para o jogo (keybd_event). Os atalhos que mandariam teclas ficariam
-  // mortos e, pior, roubariam ESC/CapsLock/F5 do jogo. Guia, HUD, menu de regex e as demais janelas continuam.
-  if (IS_LINUX && !linuxKeysWarned) {
+  // Keys that type something into the game need a working key backend (Win32, or X11/XWayland on Linux). Without
+  // it the shortcut would only steal the key from the game (ESC, CapsLock) and type nothing: those stay unregistered,
+  // while the Guide, the HUD, the regex menu and the other windows keep working.
+  const keysOk = canSendKeys();
+  if (IS_LINUX && !keysOk && !linuxKeysWarned) {
     linuxKeysWarned = true;
-    dlog('linux: atalhos que enviam teclas desativados', { escMenu: true, hideout: true, omnikey: true, macros: true, preco: true, comparar: true });
+    dlog('linux: atalhos que enviam teclas desativados', { motivo: keysUnavailableWhy(), escMenu: true, hideout: true, omnikey: true, macros: true, preco: true, comparar: true });
   }
-  if (!IS_LINUX) {
+  if (keysOk) {
     bindFn(hk.hideout, () => chat.sendChatCommand('/hideout', hk.hideout).catch((err) => dlog('hideout: erro', { msg: err.message })));
     if (shared.config?.window?.escMenu !== false) {
       // ESC tells a tap from a hold by itself, so it skips the press guard.
@@ -110,7 +123,7 @@ function registerHotkeys() {
     if (!ownKeys.includes(OPEN_GUIDE_KEY.toLowerCase())) bindFn(OPEN_GUIDE_KEY, escapeKey.onOpenHotkey);
   }
   // Logged, so "pressed and nothing opened" can be explained.
-  if (!IS_LINUX) {
+  if (keysOk) {
     bindFn(hk.macroMenu, () => {
       if (!macroMenu.isMacroOpen()) return void macroMenu.openMacroMenu();
       dlog('macros: menu fechado pela tecla');
@@ -140,30 +153,29 @@ function registerHotkeys() {
   // --- slot: live ---
   bindFn(hk.liveSearch ?? 'F8', () => liveWindow.toggleLivePanel());
 
-  if (!IS_LINUX && shared.config?.price?.enabled !== false) {
+  if (keysOk && shared.config?.price?.enabled !== false) {
     if (hk.priceLocked && hk.priceLocked === hk.priceCheck) dlog('atalhos de preço iguais: só o primeiro vale', { key: hk.priceLocked });
     // The item copy fakes a key-up of the hotkey's letter, so the guard waits for the repeats to stop.
     bindFn(hk.priceLocked, () => priceWindow.startPriceCheck(true), { fakesRelease: true });
     bindFn(hk.priceCheck, () => priceWindow.startPriceCheck(false), { fakesRelease: true });
   }
-  if (!IS_LINUX && shared.config?.pob?.enabled === true) bindFn(hk.pobCompare, () => compareWindow.startCompareCheck(), { fakesRelease: true });
+  if (keysOk && shared.config?.pob?.enabled === true) bindFn(hk.pobCompare, () => compareWindow.startCompareCheck(), { fakesRelease: true });
   const bind = (accel, cmd) => bindFn(accel, () => overlays.send(shared.mainWin, 'hud:command', cmd));
   bind(hk.prev, { type: 'prev' });
   bind(hk.next, { type: 'next' });
   bind(hk.pause, { type: 'pause' });
-  if (!IS_LINUX) {
-    const omnikey = hk.omnikey ?? 'Capslock';
-    if (omnikey && shared.config?.itemInfo?.omnikey !== false) {
-      const ok = bindFn(omnikey, () => {
-        // One player key = one Ctrl+Alt+C, only with PoE2 in front.
-        const fg = foregroundInfo();
-        dlog('omnikey', { poeFocused: fg.poeFocused, cls: fg.className });
-        if (!fg.poeFocused) return;
-        shared.forceShowUntil = Date.now() + 1500;
-        sendAdvancedCopy();
-      });
-      dlog('omnikey registrada', { key: omnikey, ok });
-    }
+  const keysOk = canSendKeys();
+  // Omnikey only if keys can actually be sent to the game (Win32 or X11/XWayland on Linux).
+  if (keysOk && omnikey && shared.config?.itemInfo?.omnikey !== false) {
+    const ok = bindFn(omnikey, () => {
+      // One player key = one Ctrl+Alt+C, only with PoE2 in front.
+      const fg = foregroundInfo();
+      dlog('omnikey', { poeFocused: fg.poeFocused, cls: fg.className });
+      if (!fg.poeFocused) return;
+      shared.forceShowUntil = Date.now() + 1500;
+      sendAdvancedCopy();
+    });
+    dlog('omnikey registrada', { key: omnikey, ok });
   }
   if (hk.toggleHud) {
     bindFn(hk.toggleHud, () => {

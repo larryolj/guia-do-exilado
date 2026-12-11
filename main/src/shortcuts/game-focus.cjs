@@ -62,7 +62,9 @@ function focusedOwnWindow() {
 function syncHotkeys(fg = stableForeground()) {
   const priceFocused = !!shared.priceWin && !shared.priceWin.isDestroyed() && shared.priceWin.isFocused();
   // No focus detection = no hotkeys (fails closed: keys must never reach another window).
-  const want = fg.poeFocused || priceFocused;
+  // On Linux if key sending is available (X11/XWayland) the hotkeys are active; otherwise they stay off.
+  const hotkeysCanSend = IS_LINUX ? canSendKeys() : true;
+  const want = fg.poeFocused || priceFocused || hotkeysCanSend;
   if (want !== shared.hotkeysActive) {
     // Only the window class (never the title, which may hold personal data).
     const own = focusedOwnWindow();
