@@ -4,11 +4,8 @@ const { app, ipcMain, clipboard, shell } = require('electron');
 const fs = require('node:fs');
 const shared = require('./shared.cjs');
 const { tr } = require('./lang.cjs');
-<<<<<<< HEAD
 const { itemLogFile } = require('./item-log.cjs');
-=======
 const clipTools = require('./clipboard-tools.cjs');
->>>>>>> 9817d04 (feat(linux): área de transferência pelo wl-clipboard/xclip)
 const { applyZoom, hudSize, appZoom } = require('../windowing/zoom.cjs');
 const logSession = require('../host-files/log-session.cjs');
 const obsMirror = require('../server/obs-mirror.cjs');
