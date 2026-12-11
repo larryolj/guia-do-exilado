@@ -1,6 +1,6 @@
 'use strict';
 const { BrowserWindow, powerMonitor } = require('electron');
-const { foregroundInfo, foregroundGameElevated, restoreForeground, gameWindowExists, setExtraTitle, foregroundHandle, gameWindowBelow } = require('../app/win32.cjs');
+const { foregroundInfo, foregroundGameElevated, restoreForeground, gameWindowExists, setExtraTitle, foregroundHandle, gameWindowBelow, canSendKeys } = require('../app/win32.cjs');
 const shared = require('../app/shared.cjs');
 const { dlog } = require('../app/debug-log.cjs');
 const hotkeys = require('./hotkeys.cjs');
